@@ -3,7 +3,7 @@ import { MoreMenu } from './components/MoreMenu'
 import { Hint } from './components/Hint'
 import { applyMeta, t, type Key } from './i18n'
 import { act, startAnalytics, track } from './analytics'
-import { live, offer, parseWords, sharePeak, stats, syncWordsToUrl, trackLanding, wordsFromUrl } from './share'
+import { arrive, live, offer, parseWords, sharePeak, stats, syncWordsToUrl, trackLanding, wordsFromUrl } from './share'
 import { STAMP_MEMOS, startGame, type Counts, type GameApi, type StrikeInfo } from './game'
 import { layoutFor } from './stamp/layout'
 
@@ -63,6 +63,8 @@ export default function App() {
     stats.n = num('stamp.n')
     stats.k = num('stamp.k')
     trackLanding({ words: initial.length })
+    // a portal visit (clack's 我 note that fell off): a tag where the toast sits, under the text box and the counter
+    arrive('stamp', ['top-[84px]', 'bg-[#FBFAF5] text-[#2B2A28] font-medium'])
     // session state: streaks, the toast clock, and the numbers for session_stamps
     let firstDone = false
     let run: { v: string; n: number } = { v: '', n: 0 }
