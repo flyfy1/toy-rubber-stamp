@@ -53,6 +53,8 @@ export default function App() {
   const [counts, setCounts] = useState<Counts>({ seen: 0, ok: 0, no: 0 })
   const [toast, setToast] = useState<Toast | null>(null)
   const [card, setCard] = useState('')
+  // the friend's ?w= memo once stamped: its verdict (data v) and its picture stay the card's until the user writes their own
+  const custom = useRef<{ v: number; snap: HTMLCanvasElement | null }>({ v: 0, snap: null })
 
   useEffect(() => {
     applyMeta('stamp')
@@ -68,10 +70,7 @@ export default function App() {
     let t0 = 0
     let t1 = 0
     let sent = false
-    let customV = 0
-    // once the friend's memo is stamped, the card's picture stays that memo (its verdict is the card's line)
-    let customSnap: HTMLCanvasElement | null = null
-    const snap = () => customSnap ?? g.snapshot()
+    const snap = () => custom.current.snap ?? g.snapshot()
     const say = (id: string, key: Key, n: number, force = false) => {
       const now = performance.now()
       if (!force && now - lastToast < 6000) return
@@ -81,7 +80,7 @@ export default function App() {
       window.clearTimeout(toastTimer.current)
       toastTimer.current = window.setTimeout(() => setToast(null), 3200)
     }
-    const peak = (c: Counts) => ({ n: c.seen + c.ok + c.no, s: c.seen, o: c.ok, x: c.no, v: customV })
+    const peak = (c: Counts) => ({ n: c.seen + c.ok + c.no, s: c.seen, o: c.ok, x: c.no, v: custom.current.v })
     const onStrike = (s: StrikeInfo) => {
       const c = s.counts
       const n = c.seen + c.ok + c.no
@@ -103,9 +102,8 @@ export default function App() {
       if (s.memo < 0) {
         track('custom_verdict', { verdict: s.v, i: -s.memo })
         if (s.memo === -1) {
-          customV = VERDICT_N[s.v]
-          customSnap = g.snapshot()
-          sharePeak('stamp', { snap: customSnap, data: peak(c) })
+          custom.current = { v: VERDICT_N[s.v], snap: g.snapshot() }
+          sharePeak('stamp', { snap: custom.current.snap!, data: peak(c) })
         }
       } else if (n === 10) sharePeak('stamp', { snap: snap(), data: peak(c) })
       else if (n === 25 || n === 50 || n === 100) sharePeak('stamp', { snap: snap(), data: peak(c) }, true)
@@ -160,6 +158,8 @@ export default function App() {
 
   const onText = (value: string) => {
     setText(value)
+    // the words are now the user's own (unruled): the card goes back to the 批阅日报
+    custom.current = { v: 0, snap: null }
     const words = parseWords(value, MAX)
     stats.words = words
     window.clearTimeout(urlTimer.current)
