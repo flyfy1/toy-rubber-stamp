@@ -69,6 +69,9 @@ export default function App() {
     let t1 = 0
     let sent = false
     let customV = 0
+    // once the friend's memo is stamped, the card's picture stays that memo (its verdict is the card's line)
+    let customSnap: HTMLCanvasElement | null = null
+    const snap = () => customSnap ?? g.snapshot()
     const say = (id: string, key: Key, n: number, force = false) => {
       const now = performance.now()
       if (!force && now - lastToast < 6000) return
@@ -101,10 +104,11 @@ export default function App() {
         track('custom_verdict', { verdict: s.v, i: -s.memo })
         if (s.memo === -1) {
           customV = VERDICT_N[s.v]
-          sharePeak('stamp', { snap: g.snapshot(), data: peak(c) })
+          customSnap = g.snapshot()
+          sharePeak('stamp', { snap: customSnap, data: peak(c) })
         }
-      } else if (n === 10) sharePeak('stamp', { snap: g.snapshot(), data: peak(c) })
-      else if (n === 25 || n === 50 || n === 100) sharePeak('stamp', { snap: g.snapshot(), data: peak(c) }, true)
+      } else if (n === 10) sharePeak('stamp', { snap: snap(), data: peak(c) })
+      else if (n === 25 || n === 50 || n === 100) sharePeak('stamp', { snap: snap(), data: peak(c) }, true)
       // streaks
       run = run.v === s.v ? { v: s.v, n: run.n + 1 } : { v: s.v, n: 1 }
       // reactions: one toast per 6 s at most; 朕已阅 always gets its line
@@ -132,7 +136,7 @@ export default function App() {
     api.current = g
     // the share button's card: live numbers and the last stamped memo (stampDoc reads {n, s, o, x, v})
     live.data = () => peak(g.counts())
-    live.snap = () => g.snapshot()
+    live.snap = snap
     const end = () => {
       const c = g.counts()
       const n = c.seen + c.ok + c.no
