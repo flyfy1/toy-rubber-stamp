@@ -1,0 +1,67 @@
+# Rubber Stamp
+
+> A pile of office memos and one rubber stamp. Swipe right to approve, left to deny, up to mark it seen without reading. The ink lands crooked, the mug jumps, and none of it has any effect. Write a request and send it to a friend to rule on.
+
+Rubber Stamp (已阅 (zh-CN), Visto Bueno (es), Lu et Approuvé (fr), 承認ハンコ (ja)) is a free browser toy at https://stamp.integ.life/ by Integ Life. It opens straight into play: no sign-up, no download, no ads, no tutorial. It works with a mouse or a touchscreen on phones, tablets and computers.
+
+## How to play
+
+1. Swipe the top memo off the pile. To the right stamps it 同意 (APPROVED), to the left 驳回 (DENIED). Up, or a plain tap, stamps 已阅 (SEEN): the fastest way through the pile, and the most honest one.
+2. While you hold the paper the stamp hovers above it with its shadow underneath, and the word on its label flips as you drag. Let go and it slams down where it hovered. The ink lands at the angle the paper was at, patchy and heavier on one side, and the thermos of goji tea on the desk jumps.
+3. There are twelve memos: cancel Mondays, a quick meeting at 5:55 on Friday, the seventh pay rise request, leave because you do not feel like it, more tins for the office cat, and others. None of it has any effect. The fine print says so.
+4. Type a request in the box at the top, for example "Lunch is on you on Friday", and send the link. It is the first memo on your friend's desk, from "someone who knows you", and their verdict goes on the share card.
+
+## Facts
+
+- URL: https://stamp.integ.life/
+- Price: free
+- Platforms: any modern web browser (desktop and mobile)
+- Languages: English, 简体中文 (Simplified Chinese), Español, Français and 日本語 (Japanese), picked from the browser language (default English)
+- Sound: synthesised live with the Web Audio API; vibration on Android
+- Made by: Integ Life (https://integ.life/), first published 2026-12-02
+
+## FAQ
+
+**Is there a rubber stamp I can play with online?**
+Yes. Rubber Stamp at stamp.integ.life is a free browser toy. Swipe a memo to the right to stamp it approved, to the left to deny it, or up to mark it seen. Nothing to install and no account.
+
+**Do my decisions do anything?**
+No. Every memo says so in its fine print. It is a desk toy: the point is the thump.
+
+**Can I send someone a request to approve or deny?**
+Yes. Type it in the box at the top, for example "Lunch is on you on Friday". The text is stored in the page link. Send the link and your request is the first paper on their desk.
+
+**Why does the stamp come out crooked and patchy?**
+Because real ones do. The mark lands at the angle the paper was at when you let go, and each strike picks up a different amount of ink, heavier on the side your hand was moving.
+
+**Is Rubber Stamp free?**
+Yes. It is free, with no sign-up, no download and no ads. It runs in any modern browser on phones, tablets and computers.
+
+**Does it have sound and vibration?**
+Yes. The thump of the stamp and the slide of the paper are synthesised live with the Web Audio API; there are no audio files. On Android phones each stamp also gives a short buzz; iPhone browsers do not support web vibration.
+
+**Which languages does it support?**
+English, 简体中文 (Simplified Chinese), Español, Français and 日本語 (Japanese). The language is picked automatically from your browser settings; any other language falls back to English.
+
+**Who made it?**
+Integ Life (integ.life). Rubber Stamp is one of fourteen small stress-relief toys, together with Charge Burst, Void Harvest, Glass Smash, Chain Pop, Knock on Wood, Lap Cat, Squishy Bun, Scratch That, Peel Off, Give It a Twirl, Tablecloth Trick, Smooth as Silk, Crispy Squish. More games are at games.integ.life.
+
+**Is any personal data collected?**
+No account and no personal data. At most, anonymous usage statistics (page views and play counts) are collected.
+
+## Related
+
+- [Charge Burst](https://charge.integ.life/): Hold to annoy a pufferfish until it puffs up and blows its spines off.
+- [Void Harvest](https://void.integ.life/): Your cursor is a black hole: swallow the socks, receipts, client emails and Monday. Sometimes it gives one sock back.
+- [Glass Smash](https://smash.integ.life/): Smash a pane of glass with the word you hate written on it.
+- [Chain Pop](https://pop.integ.life/): A sheet of parcel bubble wrap that never runs out. One bubble refuses to pop.
+- [Knock on Wood](https://knock.integ.life/): Tap a wooden fish. Merit +1.
+- [Lap Cat](https://purr.integ.life/): Pet a soft, purring cat on your screen. Mind the belly.
+- [Squishy Bun](https://squish.integ.life/): Squeeze a soft mochi bun. It slowly forgives you.
+- [Scratch That](https://scratch.integ.life/): Scratch the silver off a card. Win a nap.
+- [Peel Off](https://peel.integ.life/): Peel the film off a brand-new phone. Then try to put the film down.
+- [Give It a Twirl](https://twirl.integ.life/): A new skirt on a dress form. Swipe to spin it and watch the hem fly out flat.
+- [Tablecloth Trick](https://yoink.integ.life/): Whip a silk tablecloth out from under Mum's bowls. Fast, or everything goes with it.
+- [Smooth as Silk](https://silk.integ.life/): A silk curtain at an open window. Drag it, let go, watch it fall back.
+- [Crispy Squish](https://crunch.integ.life/): Crack the fried crust off a squishy. Three minutes in the fryer, three seconds in your hand.
+- [Integ Games](https://games.integ.life/): more browser games

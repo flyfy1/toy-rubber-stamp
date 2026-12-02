@@ -2,7 +2,7 @@
 // strike distresses the mask per pixel: ink load, a heavy side, starved blobs, pinholes that follow a
 // thresholded paper-tooth tile, ragged edges and a faint squeeze-out ring. The result is tinted and drawn
 // into the paper with `multiply`; a white copy (the wet shine) fades over 600 ms on top.
-import { canvas, clamp01, h2, hex, rng, ri, rr, vnoise } from './util'
+import { canvas, clamp01, h2, hex, lerp, rng, ri, rr, vnoise } from './util'
 
 export type Verdict = 'seen' | 'ok' | 'no'
 export type DieId = Verdict | 'royal'
@@ -19,6 +19,8 @@ interface Die {
   ch: number
   /** blurred mask 0..1: thresholded against noise it gives ragged edges, at a lower level the squeeze-out */
   mb: Float32Array
+  /** 1 well inside a stroke (its centre line), 0 at and near its edges */
+  core: Float32Array
 }
 
 export interface Mark {
@@ -121,15 +123,23 @@ function bakeDie(id: DieId, word: string, s: number): Die {
       c.restore()
       fitText(c, chars[1], x0 + 0.3 * s + colW / 2, cy - 0.55 * s, colW, 0.95 * s, 0.05 * s)
       fitText(c, chars[2], x0 + 0.3 * s + colW / 2, cy + 0.6 * s, colW, 0.95 * s, 0.05 * s)
-    } else fitText(c, word, cx, cy, W - 0.5 * s, 0.6 * s, 0.04 * s)
+    } else {
+      // Latin: two lines inside the square ("SEEN," over "BY ME")
+      const parts = word.split(/,\s*/)
+      const lines = parts.length > 1 ? [parts[0] + ',', parts.slice(1).join(', ')] : [word]
+      lines.forEach((l, i) => fitText(c, l, cx, cy + (i - (lines.length - 1) / 2) * 0.85 * s, W - 0.55 * s, 0.75 * s, 0.04 * s))
+    }
   }
   const px = c.getImageData(0, 0, cw, ch).data
-  let m = new Float32Array(cw * ch)
-  for (let i = 0; i < m.length; i++) m[i] = px[i * 4 + 3] / 255
-  // two box-blur passes, radius about 0.6 device px per dpr: soft enough that noise can chew the edge
-  const r = Math.max(1, Math.round(s / 22))
-  m = boxBlur(m, cw, ch, r)
-  return { cw, ch, mb: m }
+  const raw = new Float32Array(cw * ch)
+  for (let i = 0; i < raw.length; i++) raw[i] = px[i * 4 + 3] / 255
+  // one box-blur pass, radius about 0.7 device px per dpr: soft enough that noise can chew the edge
+  const mb = boxBlur(raw, cw, ch, Math.max(1, Math.round(s / 22)))
+  // the stroke cores: a wider blur that stays high only well inside a stroke; ink never starves there
+  const wide = boxBlur(raw, cw, ch, Math.max(2, Math.round(s / 14)))
+  const core = new Float32Array(cw * ch)
+  for (let i = 0; i < core.length; i++) core[i] = raw[i] > 0.5 ? ss(0.55, 0.8, wide[i]) : 0
+  return { cw, ch, mb, core }
 }
 
 function boxBlur(src: Float32Array, w: number, h: number, r: number) {
@@ -198,19 +208,30 @@ export function strike(id: DieId, word: string, s: number, seed: number, heavy: 
   const D = die(id, word, s)
   const tt = toothTile()
   const R = rng(seed * 7919 + 17)
-  const { cw, ch, mb } = D
-  const load = rr(R, 0.72, 0.94)
+  const { cw, ch, mb, core } = D
+  const load = rr(R, 0.78, 0.94)
   // the heavy side: the swipe direction, give or take 35 degrees
   const ax = heavy + rr(R, -0.6, 0.6)
   const ux = Math.cos(ax)
   const uy = Math.sin(ax)
   const half = (Math.abs(ux) * cw + Math.abs(uy) * ch) / 2
   const lo = rr(R, 0.68, 0.74)
-  // starved blobs: soft pressure dips that the tooth turns into speckle
-  const nb = ri(R, 2, 4)
+  // starved patches: one or two, on the light side's edge (where a rocking stamp lifts first)
+  const nb = ri(R, 1, 2)
   const blobs: [number, number, number, number][] = []
+  const m = MARGIN_U * s
   for (let i = 0; i < nb; i++) {
-    blobs.push([rr(R, 0.15, 0.85) * cw, rr(R, 0.15, 0.85) * ch, rr(R, 0.4, 1.1) * s, rr(R, 0.25, 0.5)])
+    // a point on the die's border, biased away from the heavy side
+    let bx = 0
+    let by = 0
+    for (let k = 0; k < 6; k++) {
+      const side = ri(R, 0, 3)
+      const f = rr(R, 0.1, 0.9)
+      bx = side === 0 ? m : side === 1 ? cw - m : m + f * (cw - 2 * m)
+      by = side === 2 ? m : side === 3 ? ch - m : m + f * (ch - 2 * m)
+      if ((bx - cw / 2) * ux + (by - ch / 2) * uy < 0) break
+    }
+    blobs.push([bx, by, rr(R, 0.55, 1.0) * s, rr(R, 0.25, 0.45)])
   }
   // one corner that kissed the paper harder or not at all
   const ox = ri(R, 0, T - 1)
@@ -226,8 +247,8 @@ export function strike(id: DieId, word: string, s: number, seed: number, heavy: 
       const m0 = mb[i]
       if (m0 < 0.02) continue
       const nE = tt[(((y >> 1) + ey) & 255) * T + (((x >> 1) + ex) & 255)]
-      const m = ss(0.4, 0.6, m0 + (nE - 0.5) * edgeAmt)
-      const ringA = ss(0.1, 0.22, m0) * (1 - m)
+      const mk = ss(0.4, 0.6, m0 + (nE - 0.5) * edgeAmt)
+      const ringA = ss(0.1, 0.22, m0) * (1 - mk)
       // pressure: ramp along the heavy axis times the blobs
       const proj = ((x - cw / 2) * ux + (y - ch / 2) * uy) / half
       let p = lo + (1 - lo) * clamp01(0.5 + 0.5 * proj)
@@ -235,11 +256,13 @@ export function strike(id: DieId, word: string, s: number, seed: number, heavy: 
         const d = Math.hypot(x - bx, y - by) / br
         if (d < 1) p *= 1 - (1 - depth) * ss(0, 1, 1 - d)
       }
-      // coverage: full pressure leaves a few pinholes; starved ink breaks up along the tooth
-      const cov = 0.993 - 0.98 * Math.pow(clamp01((1 - p) / 0.75), 1.8)
+      // coverage: full pressure is solid but for a rare pinhole; starved ink breaks up along the tooth,
+      // but only at a stroke's edges: a stroke's core keeps its ink, so the characters stay whole
+      let cov = 0.998 - 0.9 * Math.pow(clamp01((1 - p) / 0.75), 2.2)
+      cov = lerp(cov, Math.max(cov, 0.985), core[i])
       const t = tt[((y + oy) & 255) * T + ((x + ox) & 255)]
-      const inked = ss(cov + 0.035, cov - 0.035, t)
-      a[i] = load * (m * inked * (0.7 + 0.3 * p) + ringA * 0.22)
+      const inked = ss(cov + 0.03, cov - 0.03, t)
+      a[i] = load * (mk * inked * (0.78 + 0.22 * p) + ringA * 0.22)
     }
   }
   const ink = canvas(cw, ch)

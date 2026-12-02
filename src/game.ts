@@ -7,12 +7,27 @@ import { bakeMemo, blankSheet, type MemoText } from './stamp/paper'
 import { bakeDesk, bakeMug, bakePad, bakePaperShadow, bakeStamp, type Mug, type Pad, type StampArt } from './stamp/scene'
 import { clamp, clamp01, DEG, easeInQuad, easeOutCubic, lerp, rng, rr } from './stamp/util'
 import { list, t } from './i18n'
+import { haptic } from './engine/juice'
+import * as sfx from './stamp/sound'
 
 export type Counts = Record<Verdict, number>
 
+export interface StrikeInfo {
+  v: Verdict
+  counts: Counts
+  /** index into STAMP_MEMOS, or -1 - i for the i-th custom (?w=) line */
+  memo: number
+  /** the sheet's id, for sliverAt() */
+  sheet: number
+  /** 1 if the paper moved less than 0.5 U (a tap) */
+  tap: 0 | 1
+  /** 朕已阅 printed instead of 已阅 */
+  royal: boolean
+}
+
 export interface GameCb {
   onFirst(): void
-  onStrike(v: Verdict, counts: Counts, memo: number): void
+  onStrike(s: StrikeInfo): void
 }
 
 export interface GameApi {
@@ -20,7 +35,11 @@ export interface GameApi {
   /** the last stamped paper on the desk at its angle, no stamp (the card's picture) */
   snapshot(): HTMLCanvasElement | null
   counts(): Counts
+  /** where that sheet's sliver sits at the screen edge (CSS px), or null while it is still in flight / gone */
+  sliverAt(sheet: number): readonly [number, number] | null
 }
+
+const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
 
 /** memo ids, in the order of `stamp_titles` in strings.ts (they go to GA; the text never does) */
 export const STAMP_MEMOS = ['mon', 'mtg', 'raise', 'leave', 'v17', 'cat', 'ot', 'ppt', 'ac', 'tb', 'nap', 'ask'] as const
@@ -44,6 +63,7 @@ interface Sheet {
   memo: number
   rot: number
   seed: number
+  id: number
 }
 
 interface Held {
@@ -55,6 +75,7 @@ interface Held {
   y: number
   t0: number
   samples: [number, number, number][]
+  maxD: number
 }
 
 interface Strike {
@@ -71,6 +92,7 @@ interface Strike {
   contacted: boolean
   heavy: number
   n: number
+  tap: boolean
 }
 
 interface Flight {
@@ -109,13 +131,20 @@ export function startGame(cv: HTMLCanvasElement, cb: GameCb, custom: string[] = 
   const froms = list('stamp_froms')
   const res = list('stamp_res')
   const labels = { from: t('stamp_from'), re: t('stamp_re'), decision: t('stamp_decision'), signed: t('stamp_signed'), fine: t('stamp_fineprint') }
-  const lifetime = Number(localStorage.getItem('stamp.n')) || 0
+  /** lifetime strikes before this visit (the form number) */
+  let lifetime = 0
+  try {
+    lifetime = Number(localStorage.getItem('stamp.n')) || 0
+  } catch {
+    /* storage blocked */
+  }
+  const royalWord = t('stamp_die_royal')
 
   // ---------- the deck: custom lines first, then 取消周一 to open, then the rest shuffled, never twice in a row ----------
   const R = rng(SEED)
   let deck: number[] = []
   let last = -99
-  let customLeft = custom.map((_, i) => -1 - i)
+  const customLeft = custom.map((_, i) => -1 - i)
   let dealt = 0
   function nextMemo(): number {
     if (customLeft.length) return customLeft.shift()!
@@ -133,18 +162,20 @@ export function startGame(cv: HTMLCanvasElement, cb: GameCb, custom: string[] = 
     last = deck.shift()!
     return last
   }
-  function memoText(m: number): MemoText {
-    const n = lifetime + dealt + 1
+  function memoText(m: number, id: number): MemoText {
+    const n = lifetime + id + 1
     const form = `FORM 7-B · No. ${String(SHOT ? 417 : n).padStart(6, '0')}`
     if (m < 0) return { title: custom[-1 - m], from: t('stamp_from_friend'), re: res[3], form, labels }
     return { title: titles[m], from: froms[m], re: res[m], form, labels }
   }
+  const bake = (s: Sheet) => bakeMemo(L.PW, L.PH, L.dpr, s.seed, memoText(s.memo, s.id))
   function makeSheet(): Sheet {
     const m = nextMemo()
     const seed = SEED * 31 + dealt * 7 + 1
-    const text = memoText(m)
-    dealt++
-    return { cv: bakeMemo(L.PW, L.PH, L.dpr, seed, text), memo: m, rot: rr(rng(seed), -1.5, 1.5) * DEG, seed }
+    const id = dealt++
+    const s: Sheet = { cv: null as unknown as HTMLCanvasElement, memo: m, rot: rr(rng(seed), -1.5, 1.5) * DEG, seed, id }
+    s.cv = bake(s)
+    return s
   }
 
   // ---------- state ----------
@@ -165,8 +196,8 @@ export function startGame(cv: HTMLCanvasElement, cb: GameCb, custom: string[] = 
   let strikes = 0
   const counts: Counts = { seen: 0, ok: 0, no: 0 }
   let first = true
-  /** `ly`: the mark's height on the paper, CSS px from its top edge */
-  let lastStamped: { sheet: Sheet; x: number; y: number; ang: number; ly: number } | null = null
+  /** `lx`, `ly`: the mark's centre on the paper, CSS px from its top-left corner; `markAng` its angle on the paper */
+  let lastStamped: { sheet: Sheet; x: number; y: number; ang: number; lx: number; ly: number; markAng: number } | null = null
 
   // virtual clock for shots, wall clock otherwise
   let vnow = 0
@@ -182,17 +213,26 @@ export function startGame(cv: HTMLCanvasElement, cb: GameCb, custom: string[] = 
     cv.style.height = h + 'px'
     const old = L
     L = layoutFor(w, h, dpr)
+    if (SHOT === 'og') {
+      // the og image: the scene moves right to leave the left third for the name
+      const d = 0.11 * w
+      L = { ...L, cx: L.cx + d, mug: { ...L.mug, x: L.mug.x + d }, pad: { ...L.pad, x: L.pad.x + d } }
+    }
     desk = bakeDesk(L)
     mug = bakeMug(L)
     pad = bakePad(L)
     art = bakeStamp(L, words)
     shRest = bakePaperShadow(L, 0.5 * L.U)
     shHeld = bakePaperShadow(L, 0.9 * L.U)
-    if (!old || old.PW !== L.PW || old.dpr !== L.dpr) {
+    if (!old) {
       top = makeSheet()
       next = makeSheet()
-      stack = [1, 2, 3].map((k) => ({ cv: blankSheet(L.PW, L.PH, L.dpr, SEED + 900 + k), rot: rr(rng(SEED + k), -1.5, 1.5) * DEG }))
+    } else if (old.PW !== L.PW || old.dpr !== L.dpr) {
+      // a resize: the same two memos (a friend's ?w= memo, the opener) re-baked at the new size, never re-dealt
+      top.cv = bake(top)
+      next.cv = bake(next)
     }
+    if (!old || old.PW !== L.PW || old.dpr !== L.dpr) stack = [1, 2, 3].map((k) => ({ cv: blankSheet(L.PW, L.PH, L.dpr, SEED + 900 + k), rot: rr(rng(SEED + k), -1.5, 1.5) * DEG }))
   }
 
   // ---------- geometry ----------
@@ -227,14 +267,23 @@ export function startGame(cv: HTMLCanvasElement, cb: GameCb, custom: string[] = 
     labelFrom = label
     label = v
     flipT = tm
+    if (!SHOT) {
+      sfx.tick()
+      haptic(4)
+    }
   }
 
   // ---------- events ----------
   function down(x: number, y: number, id: number, touch: boolean, tm: number) {
     if (held) return
     if (st && !st.contacted) contact(st)
-    held = { id, touch, sx: x, sy: y, x, y, t0: tm, samples: [[tm, x, y]] }
+    held = { id, touch, sx: x, sy: y, x, y, t0: tm, samples: [[tm, x, y]], maxD: 0 }
     liftT = tm
+    if (!SHOT) {
+      sfx.unlock()
+      sfx.lift()
+      haptic(6)
+    }
     if (first) {
       first = false
       cb.onFirst()
@@ -247,6 +296,7 @@ export function startGame(cv: HTMLCanvasElement, cb: GameCb, custom: string[] = 
     if (!held) return
     held.x = x
     held.y = y
+    held.maxD = Math.max(held.maxD, Math.hypot(x - held.sx, y - held.sy))
     held.samples.push([tm, x, y])
     while (held.samples.length > 2 && tm - held.samples[0][0] > 100) held.samples.shift()
     setLabel(verdictFor(x - held.sx, 0), tm)
@@ -263,9 +313,12 @@ export function startGame(cv: HTMLCanvasElement, cb: GameCb, custom: string[] = 
     const P = paperAt()
     const [fx, fy] = footprint(h.x, h.y, h.touch, P)
     const [ux, uy] = DIR[v]
-    st = { t: tm, fx, fy, v, sheet: top, px: P.x, py: P.y, ang: P.ang, vx, vy, contacted: false, heavy: Math.atan2(uy, ux), n: strikes }
+    st = { t: tm, fx, fy, v, sheet: top, px: P.x, py: P.y, ang: P.ang, vx, vy, contacted: false, heavy: Math.atan2(uy, ux), n: strikes, tap: h.maxD < 0.5 * L.U }
     held = null
   }
+  /** 朕已阅: one 已阅 strike in thirty, at random (the lead's rule at the gate; replaces the spec's 100-lifetime gate) */
+  const royalRoll = rng(SEED * 13 + 99)
+  const isRoyal = (s: Strike) => s.v === 'seen' && (Q.get('royal') === '1' || (!SHOT && royalRoll() < 1 / 30))
   function contact(s: Strike) {
     s.contacted = true
     const U = L.U
@@ -274,7 +327,8 @@ export function startGame(cv: HTMLCanvasElement, cb: GameCb, custom: string[] = 
     const r = rng(SEED * 977 + s.n * 131 + 7)
     const jit = rr(r, -4, 4) * DEG
     const markAng = -s.ang + jit
-    const mk = strike(s.v, words[s.v], U * dpr, SEED * 1000 + s.n, s.heavy - jit)
+    const royal = isRoyal(s)
+    const mk = royal ? strike('royal', royalWord, U * dpr, SEED * 1000 + s.n, s.heavy - jit) : strike(s.v, words[s.v], U * dpr, SEED * 1000 + s.n, s.heavy - jit)
     const c = Math.cos(-s.ang)
     const sn = Math.sin(-s.ang)
     const lx = (s.fx - s.px) * c - (s.fy - s.py) * sn + L.PW / 2
@@ -288,7 +342,8 @@ export function startGame(cv: HTMLCanvasElement, cb: GameCb, custom: string[] = 
     pc.restore()
     // props hop, tea ripples
     contactT = s.t + T_CONTACT
-    contactAmp = (s.v === 'no' ? 0.2 : 0.14) * U
+    // twice the spec's 0.14 / 0.20 U (the lead's gate: the hop read too small at 390 px)
+    contactAmp = (s.v === 'no' ? 0.4 : 0.28) * U * (reduced ? 0.5 : 1)
     ripples.push(contactT)
     while (ripples.length > 4) ripples.shift()
     // the paper leaves from 150 ms; the next memo is live now
@@ -309,17 +364,27 @@ export function startGame(cv: HTMLCanvasElement, cb: GameCb, custom: string[] = 
       shine: { mark: mk, lx: lx - L.PW / 2, ly: ly - L.PH / 2, la: markAng, t: contactT },
     })
     while (flights.length > 3) land(flights.shift()!)
-    lastStamped = { sheet: s.sheet, x: s.px, y: s.py, ang: s.ang, ly }
+    lastStamped = { sheet: s.sheet, x: s.px, y: s.py, ang: s.ang, lx, ly, markAng }
     top = next
     next = makeSheet()
     strikes++
     counts[s.v]++
-    cb.onStrike(s.v, { ...counts }, s.sheet.memo)
+    if (!SHOT) {
+      sfx.thunk(s.v, sp > 1500 ? 1 : 0.85)
+      sfx.fwip(Math.hypot(vx, vy), (T_FLY - T_CONTACT) / 1000)
+      haptic(s.v === 'no' ? [22, 30, 12] : 22)
+    }
+    cb.onStrike({ v: s.v, counts: { ...counts }, memo: s.sheet.memo, sheet: s.sheet.id, tap: s.tap ? 1 : 0, royal })
+  }
+  /** where a sheet's sliver goes (the same numbers whether it has landed yet or not) */
+  function sliverFor(sheet: Sheet): Sliver {
+    const r = rng(sheet.seed + 5)
+    // a sliver 0.5 to 0.9 U wide; turned at most 2 degrees, or a full-height sheet's edge would swing in by 20 px
+    return { sheet, ang: rr(r, -2, 2) * DEG, vis: rr(r, 0.5, 0.9) * L.U, along: rr(r, 0.25, 0.75) }
   }
   function land(f: Flight) {
     const p = piles[f.side]
-    const r = rng(f.sheet.seed + 5)
-    p.push({ sheet: f.sheet, ang: rr(r, -6, 6) * DEG, vis: rr(r, 0.5, 0.9) * L.U, along: rr(r, 0.25, 0.75) })
+    p.push(sliverFor(f.sheet))
     if (p.length > 3) p.shift()
   }
 
@@ -384,14 +449,14 @@ export function startGame(cv: HTMLCanvasElement, cb: GameCb, custom: string[] = 
           x = w * lerp(0.25, 0.75, s.along)
           y = s.vis - PH / 2
         }
-        drawSheet(c, s.sheet, x, y, s.sheet.rot + s.ang, 0)
+        drawSheet(c, s.sheet, x, y, s.ang, 0)
       }
   }
 
   function drawProps(c: CanvasRenderingContext2D, tm: number) {
     const { U, dpr } = L
     const k = spring(tm - contactT) * contactAmp
-    const hop = Math.max(0, k / (0.2 * U))
+    const hop = Math.max(0, k / (0.3 * U))
     const dxp = -0.55 * k
     const dyp = -0.83 * k
     // ink pad
@@ -438,12 +503,23 @@ export function startGame(cv: HTMLCanvasElement, cb: GameCb, custom: string[] = 
         c.stroke()
       }
     }
-    if (hop > 0.02) {
-      // the tea lags the mug: a bright crescent on the side it is sloshing toward
-      c.strokeStyle = `rgba(255,230,190,${0.3 * Math.min(1, hop)})`
-      c.lineWidth = 1.6
+    // slosh: the tea lags the mug by a beat, so it rides up the wall on the far side (bright) and pulls off the near side (dark)
+    const lag = spring(tm - contactT - 35) * contactAmp
+    const sl = Math.min(1, Math.abs(lag) / (0.2 * U))
+    if (sl > 0.03) {
+      const sgn = Math.sign(lag)
+      const ox = 0.55 * lag * 1.4
+      const oy = 0.83 * lag * 1.4
+      c.lineCap = 'round'
+      c.strokeStyle = `rgba(255,228,188,${0.42 * sl})`
+      c.lineWidth = 2.2
       c.beginPath()
-      c.arc(tx - dxp * 2, ty - dyp * 2, tr - 2, Math.PI * 0.1, Math.PI * 0.6)
+      c.arc(tx + ox, ty + oy, tr - 1.6, sgn > 0 ? Math.PI * 0.05 : Math.PI * 1.05, sgn > 0 ? Math.PI * 0.6 : Math.PI * 1.6)
+      c.stroke()
+      c.strokeStyle = `rgba(25,8,0,${0.38 * sl})`
+      c.lineWidth = 3
+      c.beginPath()
+      c.arc(tx + ox, ty + oy, tr + 0.5, sgn > 0 ? Math.PI * 1.05 : Math.PI * 0.05, sgn > 0 ? Math.PI * 1.6 : Math.PI * 0.6)
       c.stroke()
     }
     c.restore()
@@ -635,6 +711,13 @@ export function startGame(cv: HTMLCanvasElement, cb: GameCb, custom: string[] = 
       up(1600)
       vnow = 1600 + 90
       render(vnow)
+    } else if (SHOT === 'og' || SHOT === 'slosh') {
+      // og: 取消周一, denied, the stamp lifting off it (160 ms after release); slosh: the tea 120 ms after contact
+      drag(-4, 1000)
+      move(tx - 4 * U, ty, 1500)
+      up(1600)
+      vnow = SHOT === 'og' ? 1600 + 160 : 1600 + 70 + 120
+      render(vnow)
     } else if (SHOT === 'card') {
       // a short session: mostly taps (已阅), one approval, denials last, so the picture carries a 驳回
       let t0 = 1000
@@ -666,7 +749,8 @@ export function startGame(cv: HTMLCanvasElement, cb: GameCb, custom: string[] = 
       const x = L.PW / 2 + (col ? 2.65 : -2.65) * U
       const y = 8 * U + row * 3.35 * U
       const ang = (i % 3 === 0 ? -1 : 1) * (1 + i) * DEG
-      const mk = strike(v, words[v], U * dpr, 7000 + i * 37, heav[i])
+      // ?royal=1: the fifth is the 朕已阅 die
+      const mk = i === 4 && Q.has('royal') ? strike('royal', royalWord, U * dpr, 7000 + i * 37, heav[i]) : strike(v, words[v], U * dpr, 7000 + i * 37, heav[i])
       pc.save()
       pc.translate(x * dpr, y * dpr)
       pc.rotate(ang)
@@ -704,11 +788,9 @@ export function startGame(cv: HTMLCanvasElement, cb: GameCb, custom: string[] = 
   function snapshot(): HTMLCanvasElement | null {
     const s = lastStamped
     if (!s) return null
-    const { dpr, PH, U } = L
-    // framed for the card's picture window (about 2.2 : 1): from the memo's title down to the mark, so both the joke and the verdict show
-    const top = 2.6 * U
-    const bottom = Math.max(s.ly + 1.8 * U, 9 * U)
-    const H = Math.round(bottom - top)
+    const { dpr, PW, PH, U } = L
+    // framed for the card's picture window (about 2.2 : 1), tight on the mark in the 领导意见 box: the mark is the hero
+    const H = Math.round(7.2 * U)
     const W = Math.round(2.2 * H)
     const out = document.createElement('canvas')
     out.width = W * dpr
@@ -718,8 +800,29 @@ export function startGame(cv: HTMLCanvasElement, cb: GameCb, custom: string[] = 
     const k = Math.max(W / L.w, H / L.h)
     c.drawImage(desk, 0, 0, desk.width, desk.height, (W - L.w * k) * dpr * 0.5, (H - L.h * k) * dpr * 0.5, L.w * k * dpr, L.h * k * dpr)
     c.setTransform(dpr, 0, 0, dpr, 0, 0)
-    drawSheet(c, s.sheet, W / 2, H / 2 - ((top + bottom) / 2 - PH / 2), s.ang, 0)
+    // the paper at its angle, placed so the mark sits a little below the centre (the box's label shows above it)
+    const mx = s.lx - PW / 2
+    const my = s.ly - PH / 2 - 0.5 * U
+    const ca = Math.cos(s.ang)
+    const sa = Math.sin(s.ang)
+    drawSheet(c, s.sheet, W / 2 - (mx * ca - my * sa), H / 2 - (mx * sa + my * ca), s.ang, 0)
     return out
+  }
+
+  const edgePoint = (side: Flight['side'], s: Sliver): readonly [number, number] => {
+    const { w, h } = L
+    if (side === 'left') return [s.vis, h * lerp(0.3, 0.7, s.along)]
+    if (side === 'right') return [w - s.vis, h * lerp(0.3, 0.7, s.along)]
+    return [w * lerp(0.25, 0.75, s.along), s.vis]
+  }
+  /** the sliver's spot; while the paper is still flying, the spot it is flying to (the portal bubble waits there) */
+  function sliverAt(id: number): readonly [number, number] | null {
+    for (const side of ['left', 'right', 'top'] as const) {
+      const s = piles[side].find((p) => p.sheet.id === id)
+      if (s) return edgePoint(side, s)
+    }
+    const f = flights.find((fl) => fl.sheet.id === id)
+    return f ? edgePoint(f.side, sliverFor(f.sheet)) : null
   }
 
   return {
@@ -734,5 +837,6 @@ export function startGame(cv: HTMLCanvasElement, cb: GameCb, custom: string[] = 
     },
     snapshot,
     counts: () => ({ ...counts }),
+    sliverAt,
   }
 }
