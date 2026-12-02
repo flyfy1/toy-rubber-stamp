@@ -158,8 +158,12 @@ export default function App() {
 
   const onText = (value: string) => {
     setText(value)
-    // the words are now the user's own (unruled): the card goes back to the 批阅日报
-    custom.current = { v: 0, snap: null }
+    // the words are now the user's own (unruled): the card goes back to the 批阅日报 (the stored peak too, quietly)
+    if (custom.current.v && api.current) {
+      custom.current = { v: 0, snap: null }
+      const c = api.current.counts()
+      if (c.seen + c.ok + c.no) sharePeak('stamp', { snap: api.current.snapshot(), data: { n: c.seen + c.ok + c.no, s: c.seen, o: c.ok, x: c.no, v: 0 } }, true)
+    }
     const words = parseWords(value, MAX)
     stats.words = words
     window.clearTimeout(urlTimer.current)
