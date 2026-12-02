@@ -24,7 +24,7 @@ export function layoutFor(w: number, h: number, dpr: number): Layout {
   const cx = w / 2
   const cy = 0.5 * h
   // Props: the spec's screen fractions on a phone; on a wide screen they stay near the paper instead of drifting to the far edge.
-  const mug = { x: Math.min(0.86 * w, cx + PW / 2 + 4.5 * U), y: Math.max(0.11 * h, 3.4 * U), r: 2.6 * U }
+  const mug = { x: Math.min(0.86 * w, cx + PW / 2 + 4.5 * U), y: Math.max(0.2 * h, 3.4 * U), r: 2.6 * U }
   const rot = 8 * DEG
   const pw = 6.4 * U
   const ph = 4.4 * U
